@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+}
+
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid #9082ff;
+  outline-offset: 2px;
+}
