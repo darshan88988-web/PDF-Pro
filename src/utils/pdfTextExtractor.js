@@ -9,6 +9,30 @@ function multiplyTransforms(first, second) {
   ]
 }
 
+function mapFontFamily(fontName, styleFontFamily) {
+  const fontNameHint = (fontName || '').toLowerCase()
+  const styleHint = (styleFontFamily || '').toLowerCase()
+  if (/courier|mono|typewriter|fixed.?pitch/.test(fontNameHint)) return 'Courier New'
+  if (/georgia/.test(fontNameHint)) return 'Georgia'
+  if (/times|roman|garamond|baskerville|palatino|cambria|serif/.test(fontNameHint)) return 'Times New Roman'
+  if (/verdana/.test(fontNameHint)) return 'Verdana'
+  if (/arial|helvetica|inter|sans/.test(fontNameHint)) return 'Arial'
+  if (/courier|mono|typewriter|fixed.?pitch/.test(styleHint)) return 'Courier New'
+  if (/georgia/.test(styleHint)) return 'Georgia'
+  if (/verdana/.test(styleHint)) return 'Verdana'
+  if (/arial|helvetica|inter|sans/.test(styleHint)) return 'Arial'
+  if (/times|roman|garamond|baskerville|palatino|cambria|serif/.test(styleHint)) return 'Times New Roman'
+  return 'Arial'
+}
+
+function hasSkewedTransform(transform) {
+  const [a, b, c, d] = transform
+  const firstLength = Math.hypot(a, b)
+  const secondLength = Math.hypot(c, d)
+  if (!firstLength || !secondLength) return false
+  return Math.abs(a * c + b * d) / (firstLength * secondLength) > 0.08
+}
+
 function getFragment(item, styles, viewport, outputScale) {
   const transform = multiplyTransforms(viewport.transform, item.transform)
   const angle = Math.atan2(transform[1], transform[0])
@@ -18,6 +42,13 @@ function getFragment(item, styles, viewport, outputScale) {
   if (!item.str.trim() || fontSize < 1 || width < 1) return null
 
   const style = styles[item.fontName] || {}
+  const fontDescription = `${item.fontName || ''} ${style.fontFamily || ''} ${style.fontWeight || ''} ${style.fontStyle || ''}`
+  const fontWeight = /bold|black|heavy|demi|semibold|700|800|900/i.test(fontDescription)
+    ? 'bold'
+    : 'normal'
+  const fontStyle = /italic|oblique|slant/i.test(fontDescription) || hasSkewedTransform(item.transform)
+    ? 'italic'
+    : 'normal'
   const ascent = Number.isFinite(style.ascent) ? style.ascent : 0.8
   const descent = Number.isFinite(style.descent) ? Math.abs(style.descent) : 0.2
   const baselineX = transform[4] * outputScale
@@ -46,8 +77,11 @@ function getFragment(item, styles, viewport, outputScale) {
 
   return {
     text: item.str,
-    fontFamily: style.fontFamily || 'Arial',
+    fontName: item.fontName,
+    fontFamily: mapFontFamily(item.fontName, style.fontFamily),
     fontSize,
+    fontWeight,
+    fontStyle,
     angle: angle * 180 / Math.PI,
     direction: item.dir,
     baseline: -Math.sin(angle) * baselineX + Math.cos(angle) * baselineY,
@@ -108,7 +142,10 @@ function toBlocks(fragments) {
         width: Math.max(1, right - left),
         height: Math.max(1, bottom - top),
         fontSize: first.fontSize,
+        fontName: first.fontName,
         fontFamily: first.fontFamily,
+        fontWeight: first.fontWeight,
+        fontStyle: first.fontStyle,
         angle: first.angle,
       })
       current = []
@@ -118,7 +155,13 @@ function toBlocks(fragments) {
     for (const fragment of group) {
       const gap = previous ? fragment.start - (previous.start + previous.width) : 0
       const distant = previous && gap > Math.max(28, fragment.fontSize * 3)
-      if (distant) flush()
+      const styleChanged = previous && (
+        fragment.fontName !== current[0].fontName
+        || fragment.fontFamily !== current[0].fontFamily
+        || fragment.fontWeight !== current[0].fontWeight
+        || fragment.fontStyle !== current[0].fontStyle
+      )
+      if (distant || styleChanged) flush()
       current.push(fragment)
       previous = fragment
       if (fragment.hasEOL) flush()

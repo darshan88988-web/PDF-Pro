@@ -18,7 +18,7 @@ const FABRIC_CUSTOM_PROPERTIES = [
 const serializeCanvas = (canvas) => canvas.toObject(FABRIC_CUSTOM_PROPERTIES)
 const objectSnapshot = (object) => object?.toObject(FABRIC_CUSTOM_PROPERTIES) ?? null
 
-function sampleBackgroundColor(canvasElement, rect) {
+function samplePdfTextColors(canvasElement, rect) {
   const context = canvasElement?.getContext('2d')
   if (!context) throw new Error('The rendered PDF background is unavailable for text replacement.')
   const width = canvasElement.width
@@ -58,7 +58,31 @@ function sampleBackgroundColor(canvasElement, rect) {
     const sorted = colors.map((color) => color[channel]).sort((a, b) => a - b)
     return sorted[Math.floor(sorted.length / 2)]
   }
-  return `rgb(${channelMedian(0)}, ${channelMedian(1)}, ${channelMedian(2)})`
+  const background = [channelMedian(0), channelMedian(1), channelMedian(2)]
+  let foreground = background
+  let maxContrast = 0
+  const inkLeft = Math.max(0, x)
+  const inkTop = Math.max(0, y)
+  const inkRight = Math.min(width, right)
+  const inkBottom = Math.min(height, bottom)
+  for (let pixelY = inkTop; pixelY < inkBottom; pixelY += 1) {
+    for (let pixelX = inkLeft; pixelX < inkRight; pixelX += 1) {
+      const offset = ((pixelY - sampleTop) * sampleWidth + pixelX - sampleLeft) * 4
+      const candidate = [imageData[offset], imageData[offset + 1], imageData[offset + 2]]
+      const contrast = Math.abs(candidate[0] - background[0])
+        + Math.abs(candidate[1] - background[1])
+        + Math.abs(candidate[2] - background[2])
+      if (contrast > maxContrast) {
+        maxContrast = contrast
+        foreground = candidate
+      }
+    }
+  }
+  const toHex = (color) => `#${color.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`
+  return {
+    backgroundColor: toHex(background),
+    foregroundColor: maxContrast > 0 ? toHex(foreground) : '#202124',
+  }
 }
 
 function getRectAnchors(rect) {
@@ -79,6 +103,21 @@ function getNearestSnap(sourceAnchors, targetAnchors, tolerance) {
     }
   }
   return nearest
+}
+
+function getExtractedTextFontStyle(block, pdfFont) {
+  const fallbackName = (pdfFont?.fallbackName || '').toLowerCase()
+  let fontFamily = block.fontFamily || 'Arial'
+  if (/mono/.test(fallbackName)) {
+    fontFamily = 'Courier New'
+  } else if (/serif/.test(fallbackName) && !/sans/.test(fallbackName) && !['Georgia', 'Times New Roman'].includes(fontFamily)) {
+    fontFamily = 'Times New Roman'
+  }
+  return {
+    fontFamily,
+    fontWeight: pdfFont?.bold || pdfFont?.black ? 'bold' : block.fontWeight || 'normal',
+    fontStyle: pdfFont?.italic ? 'italic' : block.fontStyle || 'normal',
+  }
 }
 
 const CanvasWorkspace = forwardRef(function CanvasWorkspace({
@@ -140,7 +179,7 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
       if (!target?.isExtractedPdfText || target.isPdfTextEdited) return
       try {
         const origRect = { ...target.origRect }
-        const backgroundColor = sampleBackgroundColor(backgroundElement.current, origRect)
+        const { backgroundColor, foregroundColor } = samplePdfTextColors(backgroundElement.current, origRect)
         const mask = new Rect({
           left: origRect.left,
           top: origRect.top,
@@ -160,7 +199,7 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
         canvas.add(mask)
         canvas.sendObjectToBack(mask)
         target.set({
-          fill: '#202124',
+          fill: foregroundColor,
           stroke: null,
           isPdfTextEdited: true,
         })
@@ -267,6 +306,7 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
     window.addEventListener('keydown', handleArrowNudge)
 
     const loadPage = async () => {
+      const resolvedFonts = new Map()
       try {
         if (pdfDocument && page.pdfPageNumber) {
           const pdfPage = await pdfDocument.getPage(page.pdfPageNumber)
@@ -286,6 +326,11 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
           await renderTask.promise
           renderTask = null
           if (cancelled) return
+          for (const block of page.extractedText || []) {
+            if (block.fontName && !resolvedFonts.has(block.fontName)) {
+              resolvedFonts.set(block.fontName, pdfPage.commonObjs.get(block.fontName))
+            }
+          }
           const bg = backgroundElement.current
           bg.width = renderCanvas.width
           bg.height = renderCanvas.height
@@ -299,6 +344,16 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
         }
         await canvas.loadFromJSON(objectsRef.current || { objects: [] })
         if (cancelled) return
+        const extractedBlocks = new Map((page.extractedText || []).map((block) => [block.id, block]))
+        for (const object of canvas.getObjects()) {
+          if (!object.isExtractedPdfText || object.isPdfTextEdited) continue
+          const block = extractedBlocks.get(object.extractedTextId)
+          const pdfFont = block && resolvedFonts.get(block.fontName)
+          if (!block || !pdfFont) continue
+          object.set(getExtractedTextFontStyle(block, pdfFont))
+          object.initDimensions()
+          object.setCoords()
+        }
         let addedExtractedText = false
         const existingExtractedIds = new Set(
           canvas.getObjects().map((object) => object.extractedTextId).filter(Boolean),
@@ -311,6 +366,7 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
             width: block.width,
             height: block.height,
           }
+          const pdfFont = resolvedFonts.get(block.fontName)
           canvas.add(new Textbox(block.text, {
             left: block.left,
             top: block.top,
@@ -318,9 +374,8 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
             angle: block.angle,
             originX: 'left',
             originY: 'top',
-            fontFamily: block.fontFamily,
+            ...getExtractedTextFontStyle(block, pdfFont),
             fontSize: block.fontSize,
-            fontWeight: 'normal',
             lineHeight: 1,
             charSpacing: 0,
             padding: 0,

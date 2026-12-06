@@ -15,6 +15,12 @@ function colorToRgb(color) {
 async function renderOverlay(page, renderScale) {
   const width = Math.max(1, Math.round(page.width * renderScale))
   const height = Math.max(1, Math.round(page.height * renderScale))
+  const textObjects = (page.objects?.objects || [])
+    .filter((object) => ['textbox', 'itext', 'text'].includes((object.type || '').toLowerCase()))
+  const fontSpecs = new Set(textObjects.map((object) => (
+    `${object.fontStyle || 'normal'} ${object.fontWeight || 'normal'} ${object.fontSize || 16}px "${object.fontFamily || 'Arial'}"`
+  )))
+  await Promise.all([...fontSpecs].map((font) => document.fonts.load(font)))
   const element = document.createElement('canvas')
   const canvas = new StaticCanvas(element, {
     width,
