@@ -13,6 +13,8 @@ const FABRIC_CUSTOM_PROPERTIES = [
   'extractedTextId',
   'maskForId',
   'origRect',
+  'pdfLoadedFontName',
+  'fallbackFontFamily',
 ]
 
 const serializeCanvas = (canvas) => canvas.toObject(FABRIC_CUSTOM_PROPERTIES)
@@ -187,18 +189,33 @@ function getNearestSnap(sourceAnchors, targetAnchors, tolerance) {
   return nearest
 }
 
+function getPdfFontStack(pdfLoadedFontName, fallbackFontFamily) {
+  const fallback = fallbackFontFamily || 'Inter'
+  if (!pdfLoadedFontName) return fallback
+  const escapeFamily = (family) => `"${String(family).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  const genericFamily = /times|georgia|playfair|merriweather/i.test(fallback)
+    ? 'serif'
+    : /courier/i.test(fallback)
+      ? 'monospace'
+      : 'sans-serif'
+  return `${escapeFamily(pdfLoadedFontName)}, ${escapeFamily(fallback)}, ${genericFamily}`
+}
+
 function getExtractedTextFontStyle(block, pdfFont) {
   const fallbackName = `${pdfFont?.fallbackName || ''} ${block.sourceFontFamily || ''}`.toLowerCase()
-  let fontFamily = block.fontFamily || 'Arial'
+  let fallbackFontFamily = block.fallbackFontFamily || block.fontFamily || 'Inter'
   if (/mono/.test(fallbackName)) {
-    fontFamily = 'Courier New'
-  } else if (/serif/.test(fallbackName) && !/sans/.test(fallbackName) && !['Georgia', 'Times New Roman'].includes(fontFamily)) {
-    fontFamily = 'Times New Roman'
-  } else if (isUnknownPdfFont(block.fontName) && /sans/.test(fallbackName) && fontFamily === 'Arial') {
-    fontFamily = 'Inter'
+    fallbackFontFamily = 'Courier New'
+  } else if (/serif/.test(fallbackName) && !/sans/.test(fallbackName) && !['Georgia', 'Times New Roman'].includes(fallbackFontFamily)) {
+    fallbackFontFamily = 'Times New Roman'
+  } else if (isUnknownPdfFont(block.fontName) && /sans/.test(fallbackName) && fallbackFontFamily === 'Arial') {
+    fallbackFontFamily = 'Inter'
   }
+  const pdfLoadedFontName = pdfFont?.loadedName || block.pdfLoadedFontName || block.fontName
   return {
-    fontFamily,
+    fontFamily: getPdfFontStack(pdfLoadedFontName, fallbackFontFamily),
+    pdfLoadedFontName,
+    fallbackFontFamily,
     fontWeight: pdfFont?.bold || pdfFont?.black ? 'bold' : block.fontWeight || 'normal',
     fontStyle: pdfFont?.italic ? 'italic' : block.fontStyle || 'normal',
   }
@@ -277,6 +294,13 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
           || colors.isVisuallyBold
           ? 'bold'
           : 'normal'
+        const pdfLoadedFontName = target.pdfLoadedFontName
+          || originalStyle.pdfLoadedFontName
+          || block?.pdfLoadedFontName
+        const fallbackFontFamily = target.fallbackFontFamily
+          || originalStyle.fallbackFontFamily
+          || block?.fallbackFontFamily
+          || 'Inter'
         const mask = new Rect({
           left: origRect.left,
           top: origRect.top,
@@ -296,7 +320,11 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
         canvas.add(mask)
         canvas.sendObjectToBack(mask)
         target.set({
-          fontFamily: originalStyle.fontFamily || target.fontFamily || 'Inter',
+          fontFamily: pdfLoadedFontName
+            ? getPdfFontStack(pdfLoadedFontName, fallbackFontFamily)
+            : originalStyle.fontFamily || target.fontFamily || fallbackFontFamily,
+          pdfLoadedFontName,
+          fallbackFontFamily,
           fontWeight,
           fontStyle: target.fontStyle === 'italic' || originalStyle.fontStyle === 'italic' ? 'italic' : 'normal',
           fill: colors.foregroundColor,

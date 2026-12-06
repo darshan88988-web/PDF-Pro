@@ -31,6 +31,13 @@ export default function ContextToolbar({
   const opacity = Math.round((selectedObject?.opacity ?? 1) * 100)
   const lineHeight = selectedObject?.lineHeight ?? 1.16
   const charSpacing = selectedObject?.charSpacing ?? 0
+  const fontFamilyParts = typeof selectedObject?.fontFamily === 'string'
+    ? selectedObject.fontFamily.split(',')
+    : []
+  const hasPdfFontStack = Boolean(selectedObject?.pdfLoadedFontName) || fontFamilyParts.length > 1
+  const pdfFallbackFont = selectedObject?.fallbackFontFamily
+    || fontFamilyParts[1]?.trim().replace(/^["']|["']$/g, '')
+    || 'Inter'
 
   const togglePopover = (name, event) => {
     if (openPopover === name) {
@@ -80,9 +87,22 @@ export default function ContextToolbar({
             <select
               className="font-select"
               aria-label="Font family"
-              value={fontOptions.includes(selectedObject.fontFamily) ? selectedObject.fontFamily : 'Arial'}
-              onChange={(event) => onUpdateSelection({ fontFamily: event.target.value })}
+              value={hasPdfFontStack
+                ? '__pdf_original__'
+                : fontOptions.includes(selectedObject.fontFamily) ? selectedObject.fontFamily : 'Arial'}
+              onChange={(event) => {
+                if (event.target.value !== '__pdf_original__') {
+                  onUpdateSelection({
+                    fontFamily: event.target.value,
+                    pdfLoadedFontName: null,
+                    fallbackFontFamily: null,
+                  })
+                }
+              }}
             >
+              {hasPdfFontStack && (
+                <option value="__pdf_original__">Original PDF Font ({pdfFallbackFont})</option>
+              )}
               {fontOptions.map((font) => <option key={font} value={font}>{font}</option>)}
             </select>
             <span className="size-control">

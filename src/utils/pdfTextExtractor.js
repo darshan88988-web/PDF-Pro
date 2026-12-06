@@ -85,12 +85,15 @@ function getFragment(item, styles, viewport, outputScale) {
   const top = Math.min(...corners.map((point) => point.y))
   const right = Math.max(...corners.map((point) => point.x))
   const bottom = Math.max(...corners.map((point) => point.y))
+  const fallbackFontFamily = mapFontFamily(item.fontName, style.fontFamily)
 
   return {
     text: item.str,
     fontName: item.fontName,
+    pdfLoadedFontName: item.fontName,
     sourceFontFamily: style.fontFamily || '',
-    fontFamily: mapFontFamily(item.fontName, style.fontFamily),
+    fallbackFontFamily,
+    fontFamily: fallbackFontFamily,
     fontSize,
     fontWeight,
     fontStyle,
@@ -155,7 +158,9 @@ function toBlocks(fragments) {
         height: Math.max(1, bottom - top),
         fontSize: first.fontSize,
         fontName: first.fontName,
+        pdfLoadedFontName: first.pdfLoadedFontName,
         sourceFontFamily: first.sourceFontFamily,
+        fallbackFontFamily: first.fallbackFontFamily,
         fontFamily: first.fontFamily,
         fontWeight: first.fontWeight,
         fontStyle: first.fontStyle,

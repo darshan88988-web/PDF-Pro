@@ -12,13 +12,19 @@ function colorToRgb(color) {
   )
 }
 
+function getFontFamilyList(fontFamily) {
+  const family = fontFamily || 'Arial'
+  if (family.includes(',')) return family
+  return `"${family.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
 async function renderOverlay(page, renderScale) {
   const width = Math.max(1, Math.round(page.width * renderScale))
   const height = Math.max(1, Math.round(page.height * renderScale))
   const textObjects = (page.objects?.objects || [])
     .filter((object) => ['textbox', 'itext', 'text'].includes((object.type || '').toLowerCase()))
   const fontSpecs = new Set(textObjects.map((object) => (
-    `${object.fontStyle || 'normal'} ${object.fontWeight || 'normal'} ${object.fontSize || 16}px "${object.fontFamily || 'Arial'}"`
+    `${object.fontStyle || 'normal'} ${object.fontWeight || 'normal'} ${object.fontSize || 16}px ${getFontFamilyList(object.fontFamily)}`
   )))
   await Promise.all([...fontSpecs].map((font) => document.fonts.load(font)))
   const element = document.createElement('canvas')
