@@ -12,17 +12,28 @@ function multiplyTransforms(first, second) {
 function mapFontFamily(fontName, styleFontFamily) {
   const fontNameHint = (fontName || '').toLowerCase()
   const styleHint = (styleFontFamily || '').toLowerCase()
-  if (/courier|mono|typewriter|fixed.?pitch/.test(fontNameHint)) return 'Courier New'
-  if (/georgia/.test(fontNameHint)) return 'Georgia'
-  if (/times|roman|garamond|baskerville|palatino|cambria|serif/.test(fontNameHint)) return 'Times New Roman'
-  if (/verdana/.test(fontNameHint)) return 'Verdana'
-  if (/arial|helvetica|inter|sans/.test(fontNameHint)) return 'Arial'
-  if (/courier|mono|typewriter|fixed.?pitch/.test(styleHint)) return 'Courier New'
-  if (/georgia/.test(styleHint)) return 'Georgia'
-  if (/verdana/.test(styleHint)) return 'Verdana'
-  if (/arial|helvetica|inter|sans/.test(styleHint)) return 'Arial'
-  if (/times|roman|garamond|baskerville|palatino|cambria|serif/.test(styleHint)) return 'Times New Roman'
-  return 'Arial'
+  const description = `${fontNameHint} ${styleHint}`
+  const families = [
+    ['Playfair Display', /playfair/],
+    ['Merriweather', /merriweather/],
+    ['Montserrat', /montserrat/],
+    ['Open Sans', /open.?sans/],
+    ['Poppins', /poppins/],
+    ['Roboto', /roboto/],
+    ['Lato', /lato/],
+    ['Inter', /inter/],
+    ['Georgia', /georgia/],
+    ['Verdana', /verdana/],
+    ['Courier New', /courier|mono|typewriter|fixed.?pitch/],
+    ['Arial', /arial|helvetica/],
+    ['Times New Roman', /times|roman|garamond|baskerville|palatino|cambria/],
+  ]
+  const knownFamily = families.find(([, pattern]) => pattern.test(description))
+  if (knownFamily) return knownFamily[0]
+  if (/sans.?serif/.test(styleHint)) return 'Inter'
+  if (/serif/.test(styleHint)) return 'Times New Roman'
+  if (/mono/.test(styleHint)) return 'Courier New'
+  return 'Inter'
 }
 
 function hasSkewedTransform(transform) {
@@ -78,6 +89,7 @@ function getFragment(item, styles, viewport, outputScale) {
   return {
     text: item.str,
     fontName: item.fontName,
+    sourceFontFamily: style.fontFamily || '',
     fontFamily: mapFontFamily(item.fontName, style.fontFamily),
     fontSize,
     fontWeight,
@@ -143,6 +155,7 @@ function toBlocks(fragments) {
         height: Math.max(1, bottom - top),
         fontSize: first.fontSize,
         fontName: first.fontName,
+        sourceFontFamily: first.sourceFontFamily,
         fontFamily: first.fontFamily,
         fontWeight: first.fontWeight,
         fontStyle: first.fontStyle,

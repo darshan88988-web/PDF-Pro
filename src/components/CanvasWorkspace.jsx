@@ -18,7 +18,7 @@ const FABRIC_CUSTOM_PROPERTIES = [
 const serializeCanvas = (canvas) => canvas.toObject(FABRIC_CUSTOM_PROPERTIES)
 const objectSnapshot = (object) => object?.toObject(FABRIC_CUSTOM_PROPERTIES) ?? null
 
-function samplePdfTextColors(canvasElement, rect) {
+function samplePdfTextColors(canvasElement, rect, fontSize) {
   const context = canvasElement?.getContext('2d')
   if (!context) throw new Error('The rendered PDF background is unavailable for text replacement.')
   const width = canvasElement.width
@@ -78,10 +78,92 @@ function samplePdfTextColors(canvasElement, rect) {
       }
     }
   }
+  const inkWidth = Math.max(0, inkRight - inkLeft)
+  const inkHeight = Math.max(0, inkBottom - inkTop)
+  const inkMask = new Uint8Array(inkWidth * inkHeight)
+  const threshold = Math.max(24, maxContrast * 0.18)
+  let inkPixels = 0
+  let minX = inkWidth
+  let minY = inkHeight
+  let maxX = -1
+  let maxY = -1
+  for (let localY = 0; localY < inkHeight; localY += 1) {
+    for (let localX = 0; localX < inkWidth; localX += 1) {
+      const sourceOffset = ((inkTop + localY - sampleTop) * sampleWidth + inkLeft + localX - sampleLeft) * 4
+      const contrast = Math.abs(imageData[sourceOffset] - background[0])
+        + Math.abs(imageData[sourceOffset + 1] - background[1])
+        + Math.abs(imageData[sourceOffset + 2] - background[2])
+      if (contrast < threshold) continue
+      inkMask[localY * inkWidth + localX] = 1
+      inkPixels += 1
+      minX = Math.min(minX, localX)
+      minY = Math.min(minY, localY)
+      maxX = Math.max(maxX, localX)
+      maxY = Math.max(maxY, localY)
+    }
+  }
+  let inkDensity = 0
+  let strokeRatio = 0
+  if (inkPixels && inkWidth && inkHeight) {
+    const inkSpanWidth = maxX - minX + 1
+    const inkSpanHeight = maxY - minY + 1
+    inkDensity = inkPixels / (inkSpanWidth * inkSpanHeight)
+    const horizontalRuns = new Uint32Array(inkMask.length)
+    const verticalRuns = new Uint32Array(inkMask.length)
+    for (let row = 0; row < inkHeight; row += 1) {
+      let column = 0
+      while (column < inkWidth) {
+        const index = row * inkWidth + column
+        if (!inkMask[index]) {
+          column += 1
+          continue
+        }
+        const start = column
+        while (column < inkWidth && inkMask[row * inkWidth + column]) column += 1
+        for (let runColumn = start; runColumn < column; runColumn += 1) {
+          horizontalRuns[row * inkWidth + runColumn] = column - start
+        }
+      }
+    }
+    for (let column = 0; column < inkWidth; column += 1) {
+      let row = 0
+      while (row < inkHeight) {
+        const index = row * inkWidth + column
+        if (!inkMask[index]) {
+          row += 1
+          continue
+        }
+        const start = row
+        while (row < inkHeight && inkMask[row * inkWidth + column]) row += 1
+        for (let runRow = start; runRow < row; runRow += 1) {
+          verticalRuns[runRow * inkWidth + column] = row - start
+        }
+      }
+    }
+    const strokeHistogram = new Uint32Array(Math.max(inkWidth, inkHeight) + 1)
+    let strokeCount = 0
+    for (let index = 0; index < inkMask.length; index += 1) {
+      if (!inkMask[index]) continue
+      strokeHistogram[Math.min(horizontalRuns[index], verticalRuns[index])] += 1
+      strokeCount += 1
+    }
+    const upperQuartileTarget = Math.ceil(strokeCount * 0.75)
+    let accumulatedStrokes = 0
+    let upperQuartile = 0
+    for (let thickness = 1; thickness < strokeHistogram.length; thickness += 1) {
+      accumulatedStrokes += strokeHistogram[thickness]
+      if (accumulatedStrokes >= upperQuartileTarget) {
+        upperQuartile = thickness
+        break
+      }
+    }
+    strokeRatio = upperQuartile / Math.max(1, fontSize || rect.height)
+  }
   const toHex = (color) => `#${color.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`
   return {
     backgroundColor: toHex(background),
     foregroundColor: maxContrast > 0 ? toHex(foreground) : '#202124',
+    isVisuallyBold: strokeRatio >= 0.14 || (strokeRatio >= 0.1 && inkDensity >= 0.32),
   }
 }
 
@@ -106,18 +188,24 @@ function getNearestSnap(sourceAnchors, targetAnchors, tolerance) {
 }
 
 function getExtractedTextFontStyle(block, pdfFont) {
-  const fallbackName = (pdfFont?.fallbackName || '').toLowerCase()
+  const fallbackName = `${pdfFont?.fallbackName || ''} ${block.sourceFontFamily || ''}`.toLowerCase()
   let fontFamily = block.fontFamily || 'Arial'
   if (/mono/.test(fallbackName)) {
     fontFamily = 'Courier New'
   } else if (/serif/.test(fallbackName) && !/sans/.test(fallbackName) && !['Georgia', 'Times New Roman'].includes(fontFamily)) {
     fontFamily = 'Times New Roman'
+  } else if (isUnknownPdfFont(block.fontName) && /sans/.test(fallbackName) && fontFamily === 'Arial') {
+    fontFamily = 'Inter'
   }
   return {
     fontFamily,
     fontWeight: pdfFont?.bold || pdfFont?.black ? 'bold' : block.fontWeight || 'normal',
     fontStyle: pdfFont?.italic ? 'italic' : block.fontStyle || 'normal',
   }
+}
+
+function isUnknownPdfFont(fontName) {
+  return /^(?:F\d+|g_[\w]+|CIDFont(?:\+F?\d+)?)$/i.test(fontName || '')
 }
 
 const CanvasWorkspace = forwardRef(function CanvasWorkspace({
@@ -179,13 +267,22 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
       if (!target?.isExtractedPdfText || target.isPdfTextEdited) return
       try {
         const origRect = { ...target.origRect }
-        const { backgroundColor, foregroundColor } = samplePdfTextColors(backgroundElement.current, origRect)
+        const block = page.extractedText?.find((item) => item.id === target.extractedTextId)
+        const colors = samplePdfTextColors(backgroundElement.current, origRect, target.fontSize)
+        const originalStyle = block
+          ? getExtractedTextFontStyle(block)
+          : { fontFamily: target.fontFamily, fontWeight: target.fontWeight, fontStyle: target.fontStyle }
+        const fontWeight = target.fontWeight === 'bold'
+          || originalStyle.fontWeight === 'bold'
+          || colors.isVisuallyBold
+          ? 'bold'
+          : 'normal'
         const mask = new Rect({
           left: origRect.left,
           top: origRect.top,
           width: origRect.width,
           height: origRect.height,
-          fill: backgroundColor,
+          fill: colors.backgroundColor,
           stroke: null,
           strokeWidth: 0,
           selectable: false,
@@ -199,12 +296,17 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
         canvas.add(mask)
         canvas.sendObjectToBack(mask)
         target.set({
-          fill: foregroundColor,
+          fontFamily: originalStyle.fontFamily || target.fontFamily || 'Inter',
+          fontWeight,
+          fontStyle: target.fontStyle === 'italic' || originalStyle.fontStyle === 'italic' ? 'italic' : 'normal',
+          fill: colors.foregroundColor,
           stroke: null,
           isPdfTextEdited: true,
         })
+        target.initDimensions()
         target.setCoords()
         suppressSync = false
+        canvas.setActiveObject(target)
         canvas.requestRenderAll()
         persistObjects()
         onSelectionChange(objectSnapshot(target))

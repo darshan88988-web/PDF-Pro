@@ -4,7 +4,10 @@ import {
   Bold, Italic, Minus, Plus, Trash2, Underline, X,
 } from 'lucide-react'
 
-const fontOptions = ['Arial', 'Georgia', 'Times New Roman', 'Verdana', 'Courier New']
+const fontOptions = [
+  'Inter', 'Roboto', 'Open Sans', 'Lato', 'Montserrat', 'Poppins', 'Playfair Display', 'Merriweather',
+  'Arial', 'Georgia', 'Times New Roman', 'Verdana', 'Courier New',
+]
 
 function ColorControl({ label, value, onChange }) {
   return (
