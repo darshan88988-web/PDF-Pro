@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine,
-  Bold, Italic, Minus, Plus, Trash2, Underline,
+  Bold, Italic, Minus, Plus, Trash2, Underline, X,
 } from 'lucide-react'
 
 const fontOptions = ['Arial', 'Georgia', 'Times New Roman', 'Verdana', 'Courier New']
@@ -18,11 +19,29 @@ function ColorControl({ label, value, onChange }) {
 
 export default function ContextToolbar({
   selectedObject, page, onUpdateSelection, onDelete, onOrder,
-  onBackgroundChange, onOrientationChange,
+  onBackgroundChange, onOrientationChange, onAlignSelected, renderScale,
 }) {
+  const [openPopover, setOpenPopover] = useState(null)
+  const [popoverPosition, setPopoverPosition] = useState({ top: 0, left: 0 })
   const isText = selectedObject && ['IText', 'Textbox', 'Text'].includes(selectedObject.type)
   const fontSize = Math.round(selectedObject?.fontSize || 24)
   const opacity = Math.round((selectedObject?.opacity ?? 1) * 100)
+  const lineHeight = selectedObject?.lineHeight ?? 1.16
+  const charSpacing = selectedObject?.charSpacing ?? 0
+
+  const togglePopover = (name, event) => {
+    if (openPopover === name) {
+      setOpenPopover(null)
+      return
+    }
+    const popoverWidth = name === 'spacing' ? 254 : 258
+    const bounds = event.currentTarget.getBoundingClientRect()
+    setPopoverPosition({
+      top: bounds.bottom + 7,
+      left: Math.max(8, Math.min(bounds.left, window.innerWidth - popoverWidth - 8)),
+    })
+    setOpenPopover(name)
+  }
 
   const setFontSizeValue = (value) => {
     const parsed = Number(value)
@@ -84,6 +103,93 @@ export default function ContextToolbar({
           </div>
           <span className="context-separator" />
           <label className="opacity-control">Opacity <input aria-label="Opacity" type="range" min="10" max="100" value={opacity} onChange={(event) => setOpacityValue(event.target.value)} /> <span>{opacity}%</span></label>
+          <span className="context-separator" />
+          <div className="toolbar-group">
+            <button
+              className={`toolbar-button toolbar-popover-trigger ${openPopover === 'spacing' ? 'is-active' : ''}`}
+              type="button"
+              aria-expanded={openPopover === 'spacing'}
+              onClick={(event) => togglePopover('spacing', event)}
+            >
+              Spacing
+            </button>
+            <button
+              className={`toolbar-button toolbar-popover-trigger ${openPopover === 'position' ? 'is-active' : ''}`}
+              type="button"
+              aria-expanded={openPopover === 'position'}
+              onClick={(event) => togglePopover('position', event)}
+            >
+              Position
+            </button>
+          </div>
+          {openPopover === 'spacing' && (
+            <div className="toolbar-popover" style={popoverPosition} role="dialog" aria-label="Text spacing">
+              <div className="popover-heading">
+                <strong>Text spacing</strong>
+                <button type="button" aria-label="Close spacing controls" onClick={() => setOpenPopover(null)}><X size={14} /></button>
+              </div>
+              <label className="popover-slider-row">
+                <span>Line spacing <b>{Number(lineHeight).toFixed(2)}</b></span>
+                <input
+                  type="range"
+                  aria-label="Line spacing"
+                  min="0.7"
+                  max="2.5"
+                  step="0.05"
+                  value={lineHeight}
+                  onChange={(event) => onUpdateSelection({ lineHeight: Number(event.target.value) })}
+                />
+              </label>
+              <label className="popover-slider-row">
+                <span>Letter spacing <b>{charSpacing}</b></span>
+                <input
+                  type="range"
+                  aria-label="Letter spacing"
+                  min="-100"
+                  max="500"
+                  step="10"
+                  value={charSpacing}
+                  onChange={(event) => onUpdateSelection({ charSpacing: Number(event.target.value) })}
+                />
+              </label>
+            </div>
+          )}
+          {openPopover === 'position' && (
+            <div className="toolbar-popover position-popover" style={popoverPosition} role="dialog" aria-label="Text position">
+              <div className="popover-heading">
+                <strong>Position</strong>
+                <button type="button" aria-label="Close position controls" onClick={() => setOpenPopover(null)}><X size={14} /></button>
+              </div>
+              <div className="coordinate-inputs">
+                <label>X <input
+                  aria-label="X position"
+                  type="number"
+                  step="1"
+                  value={Math.round((selectedObject.left || 0) / renderScale)}
+                  onChange={(event) => onUpdateSelection({ left: Number(event.target.value) * renderScale })}
+                /></label>
+                <label>Y <input
+                  aria-label="Y position"
+                  type="number"
+                  step="1"
+                  value={Math.round((selectedObject.top || 0) / renderScale)}
+                  onChange={(event) => onUpdateSelection({ top: Number(event.target.value) * renderScale })}
+                /></label>
+              </div>
+              <div className="position-align-grid">
+                {['left', 'center', 'right', 'top', 'middle', 'bottom'].map((alignment) => (
+                  <button
+                    key={alignment}
+                    type="button"
+                    aria-label={`Align ${alignment}`}
+                    onClick={() => onAlignSelected(alignment)}
+                  >
+                    {alignment[0].toUpperCase() + alignment.slice(1)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </>
       ) : (
         <>

@@ -5,6 +5,7 @@ import ContextToolbar from './components/ContextToolbar'
 import LeftSidebar from './components/LeftSidebar'
 import CanvasWorkspace from './components/CanvasWorkspace'
 import BottomZoomBar from './components/BottomZoomBar'
+import { extractPdfTextBlocks } from './utils/pdfTextExtractor'
 import './App.css'
 
 const RENDER_SCALE = 2
@@ -65,13 +66,13 @@ function App() {
     setPages(nextPages)
   }, [])
 
-  const onCanvasChange = useCallback((objects) => {
+  const onCanvasChange = useCallback((objects, { track = true } = {}) => {
     const current = pagesRef.current
     if (JSON.stringify(current[activePage]?.objects) === JSON.stringify(objects)) return
     const next = current.map((page, index) => (
       index === activePage ? { ...page, objects } : page
     ))
-    commitPages(next)
+    commitPages(next, track)
   }, [activePage, commitPages])
 
   const onUploadPdf = useCallback(async (file) => {
@@ -85,14 +86,24 @@ function App() {
       const bytes = new Uint8Array(await file.arrayBuffer())
       const loaded = await pdfjs.getDocument({ data: new Uint8Array(bytes) }).promise
       const importedPages = []
+      const extractionFailures = []
       for (let pageNumber = 1; pageNumber <= loaded.numPages; pageNumber += 1) {
         const pdfPage = await loaded.getPage(pageNumber)
         const rotation = pdfPage.rotate
         const viewport = pdfPage.getViewport({ scale: 1, rotation })
+        let extractedText = []
+        try {
+          const textContent = await pdfPage.getTextContent()
+          extractedText = extractPdfTextBlocks(textContent, viewport, RENDER_SCALE)
+        } catch (error) {
+          console.error(`Unable to extract text from PDF page ${pageNumber}:`, error)
+          extractionFailures.push(pageNumber)
+        }
         importedPages.push({
           ...newPage(viewport.width, viewport.height),
           pdfPageNumber: pageNumber,
           rotation,
+          extractedText,
         })
       }
       setPdfDocument(loaded)
@@ -105,6 +116,9 @@ function App() {
       setUndoStack([])
       setRedoStack([])
       setCanvasRevision((revision) => revision + 1)
+      if (extractionFailures.length) {
+        notify(`PDF opened, but text extraction failed on ${extractionFailures.length} page${extractionFailures.length === 1 ? '' : 's'}.`)
+      }
     } catch (error) {
       console.error('Unable to open PDF:', error)
       notify('This PDF could not be opened. Try another file.')
@@ -242,6 +256,8 @@ function App() {
         onDelete={() => workspaceRef.current?.deleteSelected()}
         onOrder={(direction) => workspaceRef.current?.changeOrder(direction)}
         onBackgroundChange={(background) => updateActivePage({ background })}
+        onAlignSelected={(alignment) => workspaceRef.current?.alignSelected(alignment)}
+        renderScale={RENDER_SCALE}
         onOrientationChange={() => {
           const currentPage = pages[activePage]
           updateActivePage({

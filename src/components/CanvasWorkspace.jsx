@@ -2,12 +2,84 @@ import {
   forwardRef, useEffect, useImperativeHandle, useRef, useState,
 } from 'react'
 import {
-  Canvas, Circle, FabricImage, Group, IText, Line, PencilBrush, Polygon, Rect, Triangle,
+  Canvas, Circle, FabricImage, Group, Line, PencilBrush, Polygon, Rect, Textbox, Triangle,
 } from 'fabric'
 
 const DISPLAY_SCALE = 4 / 3
+const FABRIC_CUSTOM_PROPERTIES = [
+  'isExtractedPdfText',
+  'isPdfTextEdited',
+  'isPdfTextMask',
+  'extractedTextId',
+  'maskForId',
+  'origRect',
+]
 
-const objectSnapshot = (object) => object?.toObject() ?? null
+const serializeCanvas = (canvas) => canvas.toObject(FABRIC_CUSTOM_PROPERTIES)
+const objectSnapshot = (object) => object?.toObject(FABRIC_CUSTOM_PROPERTIES) ?? null
+
+function sampleBackgroundColor(canvasElement, rect) {
+  const context = canvasElement?.getContext('2d')
+  if (!context) throw new Error('The rendered PDF background is unavailable for text replacement.')
+  const width = canvasElement.width
+  const height = canvasElement.height
+  const x = Math.round(rect.left)
+  const y = Math.round(rect.top)
+  const right = Math.round(rect.left + rect.width)
+  const bottom = Math.round(rect.top + rect.height)
+  const inset = 4
+  const sampleLeft = Math.max(0, x - inset)
+  const sampleTop = Math.max(0, y - inset)
+  const sampleRight = Math.min(width, right + inset + 1)
+  const sampleBottom = Math.min(height, bottom + inset + 1)
+  const sampleWidth = sampleRight - sampleLeft
+  const sampleHeight = sampleBottom - sampleTop
+  if (sampleWidth < 1 || sampleHeight < 1) {
+    throw new Error('The rendered PDF text bounds are outside the page.')
+  }
+  const imageData = context.getImageData(sampleLeft, sampleTop, sampleWidth, sampleHeight).data
+  const points = [
+    [x + inset, y - inset], [(x + right) / 2, y - inset], [right - inset, y - inset],
+    [x + inset, bottom + inset], [(x + right) / 2, bottom + inset], [right - inset, bottom + inset],
+    [x - inset, y + rect.height / 2], [right + inset, y + rect.height / 2],
+  ].map(([sampleX, sampleY]) => {
+    const absoluteX = Math.min(width - 1, Math.max(0, Math.round(sampleX)))
+    const absoluteY = Math.min(height - 1, Math.max(0, Math.round(sampleY)))
+    return [absoluteX - sampleLeft, absoluteY - sampleTop]
+  })
+  const colors = points.map(([sampleX, sampleY]) => {
+    const offset = (sampleY * sampleWidth + sampleX) * 4
+    const red = imageData[offset]
+    const green = imageData[offset + 1]
+    const blue = imageData[offset + 2]
+    return [red, green, blue]
+  })
+  const channelMedian = (channel) => {
+    const sorted = colors.map((color) => color[channel]).sort((a, b) => a - b)
+    return sorted[Math.floor(sorted.length / 2)]
+  }
+  return `rgb(${channelMedian(0)}, ${channelMedian(1)}, ${channelMedian(2)})`
+}
+
+function getRectAnchors(rect) {
+  return {
+    horizontal: [rect.left, rect.left + rect.width / 2, rect.left + rect.width],
+    vertical: [rect.top, rect.top + rect.height / 2, rect.top + rect.height],
+  }
+}
+
+function getNearestSnap(sourceAnchors, targetAnchors, tolerance) {
+  let nearest = null
+  for (const source of sourceAnchors) {
+    for (const target of targetAnchors) {
+      const delta = target - source
+      if (Math.abs(delta) <= tolerance && (!nearest || Math.abs(delta) < Math.abs(nearest.delta))) {
+        nearest = { delta, guide: target }
+      }
+    }
+  }
+  return nearest
+}
 
 const CanvasWorkspace = forwardRef(function CanvasWorkspace({
   page, canvasRevision, drawingSettings, pdfDocument, onCanvasChange, onSelectionChange, zoom,
@@ -17,10 +89,13 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
   const backgroundElement = useRef(null)
   const viewportElement = useRef(null)
   const canvasRef = useRef(null)
+  const makeExtractedEditableRef = useRef(null)
   const objectsRef = useRef(page.objects)
   const drawingSettingsRef = useRef(drawingSettings)
+  const zoomRef = useRef(zoom)
   const changeRef = useRef(onCanvasChange)
-  const [guides, setGuides] = useState({ vertical: false, horizontal: false })
+  const [guides, setGuides] = useState({ vertical: [], horizontal: [] })
+  const [hoveredExtractedText, setHoveredExtractedText] = useState(null)
   const [rendered, setRendered] = useState(false)
   const width = Math.max(1, Math.round(page.width * renderScale))
   const height = Math.max(1, Math.round(page.height * renderScale))
@@ -28,22 +103,79 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
 
   objectsRef.current = page.objects
   drawingSettingsRef.current = drawingSettings
+  zoomRef.current = zoom
   changeRef.current = onCanvasChange
 
   useEffect(() => {
     let cancelled = false
     let canvas
+    let renderCanvas = null
+    let renderTask = null
     let isLoading = true
+    let suppressSync = false
+    let hoveredTextId = null
     setRendered(false)
-    setGuides({ vertical: false, horizontal: false })
+    setGuides({ vertical: [], horizontal: [] })
+    setHoveredExtractedText(null)
 
-    const syncObjects = () => {
-      if (!isLoading && canvas) changeRef.current(canvas.toJSON())
+    const persistObjects = (track = true) => {
+      if (!isLoading && !suppressSync && canvas) {
+        changeRef.current(serializeCanvas(canvas), { track })
+      }
     }
+    const syncObjects = () => persistObjects()
     const reportSelection = () => {
       const active = canvas?.getActiveObject()
       onSelectionChange(objectSnapshot(active))
     }
+    const updateHoveredText = (target) => {
+      const nextId = target?.isExtractedPdfText && !target.isPdfTextEdited
+        ? target.extractedTextId
+        : null
+      if (nextId === hoveredTextId) return
+      hoveredTextId = nextId
+      setHoveredExtractedText(nextId ? { ...target.origRect } : null)
+    }
+    const makeExtractedTextEditable = (target) => {
+      if (!target?.isExtractedPdfText || target.isPdfTextEdited) return
+      try {
+        const origRect = { ...target.origRect }
+        const backgroundColor = sampleBackgroundColor(backgroundElement.current, origRect)
+        const mask = new Rect({
+          left: origRect.left,
+          top: origRect.top,
+          width: origRect.width,
+          height: origRect.height,
+          fill: backgroundColor,
+          stroke: null,
+          strokeWidth: 0,
+          selectable: false,
+          evented: false,
+          objectCaching: false,
+          isPdfTextMask: true,
+          maskForId: target.extractedTextId,
+          origRect,
+        })
+        suppressSync = true
+        canvas.add(mask)
+        canvas.sendObjectToBack(mask)
+        target.set({
+          fill: '#202124',
+          stroke: null,
+          isPdfTextEdited: true,
+        })
+        target.setCoords()
+        suppressSync = false
+        canvas.requestRenderAll()
+        persistObjects()
+        onSelectionChange(objectSnapshot(target))
+        updateHoveredText(null)
+      } catch (error) {
+        suppressSync = false
+        onRenderError(error)
+      }
+    }
+    makeExtractedEditableRef.current = makeExtractedTextEditable
 
     canvas = new Canvas(fabricElement.current, {
       width,
@@ -65,49 +197,149 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
     canvas.on('selection:created', reportSelection)
     canvas.on('selection:updated', reportSelection)
     canvas.on('selection:cleared', () => onSelectionChange(null))
+    canvas.on('mouse:over', ({ target }) => {
+      updateHoveredText(target)
+    })
+    canvas.on('mouse:move', ({ target }) => updateHoveredText(target))
+    canvas.on('mouse:out', () => updateHoveredText(null))
+    canvas.on('mouse:down', ({ target }) => {
+      updateHoveredText(target)
+      if (target?.isExtractedPdfText) makeExtractedTextEditable(target)
+    })
     canvas.on('mouse:dblclick', ({ target }) => {
       if (target?.isType('IText', 'Textbox')) {
+        makeExtractedTextEditable(target)
         canvas.setActiveObject(target)
         target.enterEditing()
         target.selectAll()
       }
     })
+    canvas.on('mouse:up', () => setGuides({ vertical: [], horizontal: [] }))
     canvas.on('object:moving', ({ target }) => {
       if (!target) return
-      const center = target.getCenterPoint()
-      const snapX = Math.abs(center.x - width / 2) < 9
-      const snapY = Math.abs(center.y - height / 2) < 9
-      if (snapX) target.set('left', Number(target.left) + width / 2 - center.x)
-      if (snapY) target.set('top', Number(target.top) + height / 2 - center.y)
+      const bounds = target.getBoundingRect()
+      const anchors = getRectAnchors(bounds)
+      const horizontalTargets = [width / 2]
+      const verticalTargets = [height / 2]
+      for (const object of canvas.getObjects()) {
+        if (object === target || object.isPdfTextMask || !object.visible) continue
+        const otherAnchors = getRectAnchors(object.getBoundingRect())
+        horizontalTargets.push(...otherAnchors.horizontal)
+        verticalTargets.push(...otherAnchors.vertical)
+      }
+      const tolerance = 5 / (DISPLAY_SCALE * zoomRef.current / 100 / renderScale)
+      const horizontalSnap = getNearestSnap(anchors.horizontal, horizontalTargets, tolerance)
+      const verticalSnap = getNearestSnap(anchors.vertical, verticalTargets, tolerance)
+      if (horizontalSnap) target.set('left', Number(target.left) + horizontalSnap.delta)
+      if (verticalSnap) target.set('top', Number(target.top) + verticalSnap.delta)
       target.setCoords()
-      setGuides({ vertical: snapX, horizontal: snapY })
+      setGuides({
+        vertical: horizontalSnap ? [horizontalSnap.guide] : [],
+        horizontal: verticalSnap ? [verticalSnap.guide] : [],
+      })
     })
-    canvas.on('object:modified', () => setGuides({ vertical: false, horizontal: false }))
-    canvas.on('mouse:up', () => setGuides({ vertical: false, horizontal: false }))
+    canvas.on('object:modified', () => setGuides({ vertical: [], horizontal: [] }))
+    const handleArrowNudge = (event) => {
+      const active = canvas.getActiveObject()
+      if (!active || active.isEditing) return
+      const eventTarget = event.target
+      if (eventTarget?.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(eventTarget?.tagName || '')) return
+      const directions = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      }
+      const direction = directions[event.key]
+      if (!direction) return
+      event.preventDefault()
+      const distance = (event.shiftKey ? 10 : 1)
+        / (DISPLAY_SCALE * zoomRef.current / 100 / renderScale)
+      active.set({
+        left: Number(active.left) + direction[0] * distance,
+        top: Number(active.top) + direction[1] * distance,
+      })
+      active.setCoords()
+      canvas.requestRenderAll()
+      persistObjects()
+      onSelectionChange(objectSnapshot(active))
+    }
+    window.addEventListener('keydown', handleArrowNudge)
 
     const loadPage = async () => {
       try {
         if (pdfDocument && page.pdfPageNumber) {
           const pdfPage = await pdfDocument.getPage(page.pdfPageNumber)
+          if (cancelled) return
           const viewport = pdfPage.getViewport({
             scale: renderScale,
             rotation: page.rotation ?? pdfPage.rotate,
           })
-          const bg = backgroundElement.current
-          bg.width = Math.ceil(viewport.width)
-          bg.height = Math.ceil(viewport.height)
-          const context = bg.getContext('2d', { alpha: false })
+          renderCanvas = document.createElement('canvas')
+          renderCanvas.width = Math.ceil(viewport.width)
+          renderCanvas.height = Math.ceil(viewport.height)
+          const context = renderCanvas.getContext('2d', { alpha: false, willReadFrequently: true })
+          if (!context) throw new Error('Unable to allocate the PDF page render canvas.')
           context.fillStyle = '#ffffff'
-          context.fillRect(0, 0, bg.width, bg.height)
-          await pdfPage.render({ canvasContext: context, viewport }).promise
+          context.fillRect(0, 0, renderCanvas.width, renderCanvas.height)
+          renderTask = pdfPage.render({ canvasContext: context, viewport })
+          await renderTask.promise
+          renderTask = null
+          if (cancelled) return
+          const bg = backgroundElement.current
+          bg.width = renderCanvas.width
+          bg.height = renderCanvas.height
+          const backgroundContext = bg.getContext('2d', { alpha: false, willReadFrequently: true })
+          if (!backgroundContext) throw new Error('Unable to display the rendered PDF page.')
+          backgroundContext.drawImage(renderCanvas, 0, 0)
         } else if (backgroundElement.current) {
           const bg = backgroundElement.current
           bg.width = width
           bg.height = height
-          const context = bg.getContext('2d')
-          context.clearRect(0, 0, width, height)
         }
         await canvas.loadFromJSON(objectsRef.current || { objects: [] })
+        if (cancelled) return
+        let addedExtractedText = false
+        const existingExtractedIds = new Set(
+          canvas.getObjects().map((object) => object.extractedTextId).filter(Boolean),
+        )
+        for (const block of page.extractedText || []) {
+          if (existingExtractedIds.has(block.id)) continue
+          const origRect = {
+            left: block.left,
+            top: block.top,
+            width: block.width,
+            height: block.height,
+          }
+          canvas.add(new Textbox(block.text, {
+            left: block.left,
+            top: block.top,
+            width: block.width,
+            angle: block.angle,
+            originX: 'left',
+            originY: 'top',
+            fontFamily: block.fontFamily,
+            fontSize: block.fontSize,
+            fontWeight: 'normal',
+            lineHeight: 1,
+            charSpacing: 0,
+            padding: 0,
+            fill: 'rgba(0, 0, 0, 0)',
+            stroke: null,
+            strokeWidth: 0,
+            opacity: 1,
+            editable: true,
+            splitByGrapheme: false,
+            objectCaching: false,
+            transparentCorners: false,
+            cornerStyle: 'circle',
+            isExtractedPdfText: true,
+            isPdfTextEdited: false,
+            extractedTextId: block.id,
+            origRect,
+          }))
+          addedExtractedText = true
+        }
         if (cancelled) return
         const currentDrawingSettings = drawingSettingsRef.current
         canvas.isDrawingMode = currentDrawingSettings.enabled
@@ -120,24 +352,37 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
         }
         canvas.renderAll()
         isLoading = false
+        if (addedExtractedText) persistObjects(false)
         setRendered(true)
       } catch (error) {
         if (!cancelled) onRenderError(error)
+      } finally {
+        renderTask = null
+        if (renderCanvas) {
+          renderCanvas.width = 0
+          renderCanvas.height = 0
+          renderCanvas = null
+        }
       }
     }
     loadPage()
 
     return () => {
       cancelled = true
+      renderTask?.cancel()
+      window.removeEventListener('keydown', handleArrowNudge)
+      if (makeExtractedEditableRef.current === makeExtractedTextEditable) {
+        makeExtractedEditableRef.current = null
+      }
       canvasRef.current = null
       canvas.dispose()
     }
-  }, [page.id, page.pdfPageNumber, page.rotation, page.width, page.height, canvasRevision, pdfDocument, renderScale, width, height, onRenderError, onSelectionChange])
+  }, [page.id, page.pdfPageNumber, page.rotation, page.width, page.height, page.extractedText, canvasRevision, pdfDocument, renderScale, width, height, onRenderError, onSelectionChange])
 
   useImperativeHandle(ref, () => ({
     saveCurrentPage() {
       const canvas = canvasRef.current
-      if (canvas) changeRef.current(canvas.toJSON())
+      if (canvas) changeRef.current(serializeCanvas(canvas))
     },
     getCanvas() {
       return canvasRef.current
@@ -162,7 +407,7 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
         editorial: { text: 'An editorial title', fontSize: 62, fontWeight: 'bold', width: width * 0.78, fontFamily: 'Georgia' },
       }
       const style = styles[preset] || styles.body
-      const textbox = new IText(style.text, {
+      const textbox = new Textbox(style.text, {
         left: width * 0.14,
         top: height * (0.18 + canvas.getObjects().length * 0.06),
         width: style.width,
@@ -233,7 +478,7 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
           ...common, width: width * 0.44, height: height * 0.13,
           fill: '#ffffff', stroke: '#ffffff', strokeWidth: 0,
         })
-        const replacement = new IText('Replace this text', {
+        const replacement = new Textbox('Replace this text', {
           left: left + width * 0.02, top: top + height * 0.025,
           width: width * 0.4, fontFamily: 'Arial', fontSize: 28,
           fill: '#20212a', padding: 4, editable: true,
@@ -279,15 +524,44 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
       const active = canvas?.getActiveObject()
       if (!canvas || !active) return
       active.set(patch)
+      if (
+        ['IText', 'Textbox', 'Text'].includes(active.type)
+        && Object.keys(patch).some((key) => ['fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'lineHeight', 'charSpacing', 'width'].includes(key))
+      ) {
+        active.initDimensions()
+      }
       active.setCoords()
       canvas.renderAll()
-      changeRef.current(canvas.toJSON())
+      changeRef.current(serializeCanvas(canvas))
+      onSelectionChange(objectSnapshot(active))
+    },
+    alignSelected(alignment) {
+      const canvas = canvasRef.current
+      const active = canvas?.getActiveObject()
+      if (!canvas || !active) return
+      const bounds = active.getBoundingRect()
+      let deltaX = 0
+      let deltaY = 0
+      if (alignment === 'left') deltaX = -bounds.left
+      if (alignment === 'center') deltaX = width / 2 - (bounds.left + bounds.width / 2)
+      if (alignment === 'right') deltaX = width - (bounds.left + bounds.width)
+      if (alignment === 'top') deltaY = -bounds.top
+      if (alignment === 'middle') deltaY = height / 2 - (bounds.top + bounds.height / 2)
+      if (alignment === 'bottom') deltaY = height - (bounds.top + bounds.height)
+      active.set({
+        left: Number(active.left) + deltaX,
+        top: Number(active.top) + deltaY,
+      })
+      active.setCoords()
+      canvas.requestRenderAll()
+      changeRef.current(serializeCanvas(canvas))
       onSelectionChange(objectSnapshot(active))
     },
     deleteSelected() {
       const canvas = canvasRef.current
       const active = canvas?.getActiveObject()
       if (!canvas || !active) return
+      makeExtractedEditableRef.current?.(active)
       canvas.remove(active)
       canvas.discardActiveObject()
       canvas.renderAll()
@@ -300,7 +574,7 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
       if (direction === 'front') canvas.bringObjectForward(active)
       else canvas.sendObjectBackwards(active)
       canvas.renderAll()
-      changeRef.current(canvas.toJSON())
+      changeRef.current(serializeCanvas(canvas))
     },
     setDrawing(settings) {
       const canvas = canvasRef.current
@@ -349,8 +623,23 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
           >
             <canvas ref={backgroundElement} className="pdf-background-canvas" />
             <canvas ref={fabricElement} className="fabric-overlay-canvas" />
-            {guides.vertical && <span className="alignment-guide alignment-guide-vertical" />}
-            {guides.horizontal && <span className="alignment-guide alignment-guide-horizontal" />}
+            {guides.vertical.map((position) => (
+              <span key={`v-${position}`} className="alignment-guide alignment-guide-vertical" style={{ left: position }} />
+            ))}
+            {guides.horizontal.map((position) => (
+              <span key={`h-${position}`} className="alignment-guide alignment-guide-horizontal" style={{ top: position }} />
+            ))}
+            {hoveredExtractedText && (
+              <span
+                className="extracted-hover-outline"
+                style={{
+                  left: hoveredExtractedText.left,
+                  top: hoveredExtractedText.top,
+                  width: hoveredExtractedText.width,
+                  height: hoveredExtractedText.height,
+                }}
+              />
+            )}
           </div>
         </div>
       </div>
