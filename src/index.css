@@ -8,9 +8,10 @@ html, body, #root {
 
 body {
   overflow: hidden;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
 }
 
 button:focus-visible, input:focus-visible, select:focus-visible {
-  outline: 2px solid #9082ff;
+  outline: 2px solid var(--focus-ring, #4f46e5);
   outline-offset: 2px;
 }

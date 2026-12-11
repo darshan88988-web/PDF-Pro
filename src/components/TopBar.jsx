@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import {
-  ChevronDown, FilePlus2, FileText, Redo2, Share2, Undo2, Upload, Download,
+  ChevronDown, Download, FilePlus2, FileText, Moon, Redo2, Save, Share2, Sun, Undo2, Upload,
 } from 'lucide-react'
 
 export default function TopBar({
-  documentName, onNameChange, pageNumber, pageCount, onUpload, onNewPage,
+  documentName, onNameChange, activeTool, theme, onThemeToggle, onSave, pageNumber, pageCount, onUpload, onNewPage,
   onUndo, onRedo, canUndo, canRedo, onExport, isExporting, onShare,
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -16,15 +16,15 @@ export default function TopBar({
           <span>PDF<span className="brand-accent">Pro</span></span>
         </button>
         <div className="file-menu-wrap">
-          <button className="top-menu-button" type="button" onClick={() => setMenuOpen(!menuOpen)}>
+          <button className="top-menu-button" type="button" aria-expanded={menuOpen} aria-haspopup="menu" onClick={() => setMenuOpen(!menuOpen)}>
             File <ChevronDown size={13} />
           </button>
           {menuOpen && (
-            <div className="file-dropdown">
-              <button type="button" onClick={() => { onUpload(); setMenuOpen(false) }}>
+            <div className="file-dropdown" role="menu" aria-label="File actions">
+              <button type="button" role="menuitem" onClick={() => { onUpload(); setMenuOpen(false) }}>
                 <Upload size={15} /> Upload PDF
               </button>
-              <button type="button" onClick={() => { onNewPage(); setMenuOpen(false) }}>
+              <button type="button" role="menuitem" onClick={() => { onNewPage(); setMenuOpen(false) }}>
                 <FilePlus2 size={15} /> New blank page
               </button>
             </div>
@@ -34,6 +34,7 @@ export default function TopBar({
         <button className="icon-button dark-icon" title="Undo" aria-label="Undo" disabled={!canUndo} onClick={onUndo}><Undo2 size={17} /></button>
         <button className="icon-button dark-icon" title="Redo" aria-label="Redo" disabled={!canRedo} onClick={onRedo}><Redo2 size={17} /></button>
       </div>
+      <span className="active-tool-name" aria-label={`Active tool: ${activeTool}`}>{activeTool}</span>
       <div className="doc-title-wrap">
         <input
           aria-label="Document title"
@@ -48,10 +49,21 @@ export default function TopBar({
       </div>
       <div className="top-right">
         <span className="header-page-count">{pageNumber} / {pageCount}</span>
-        <button className="share-button" type="button" onClick={onShare}><Share2 size={15} /> <span>Share</span></button>
+        <button className="open-button" type="button" aria-label="Open PDF" onClick={onUpload}><Upload size={15} /> <span>Open</span></button>
+        <button className="save-button" type="button" aria-label="Save changes" onClick={onSave}><Save size={15} /> <span>Save</span></button>
+        <button className="share-button" type="button" aria-label="Share editor link" onClick={onShare}><Share2 size={15} /> <span>Share</span></button>
         <button className="export-button" type="button" onClick={onExport} disabled={isExporting}>
           {isExporting ? <span className="spinner" /> : <Download size={15} />}
-          {isExporting ? 'Exporting…' : 'Export PDF'}
+          {isExporting ? 'Exporting…' : 'Download'}
+        </button>
+        <button
+          className="theme-toggle"
+          type="button"
+          aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+          aria-pressed={theme === 'dark'}
+          onClick={onThemeToggle}
+        >
+          {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
         </button>
       </div>
     </header>

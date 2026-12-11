@@ -65,7 +65,7 @@ export default function ContextToolbar({
 
   if (!selectedObject) {
     return (
-      <div className="context-toolbar">
+      <div className="context-toolbar" role="toolbar" aria-label="Page properties">
         <div className="toolbar-group">
           <span className="toolbar-context-label">Page background</span>
           <ColorControl label="Background color" value={page.background} onChange={onBackgroundChange} />
@@ -80,9 +80,10 @@ export default function ContextToolbar({
   }
 
   return (
-    <div className="context-toolbar">
+    <div className={`context-toolbar ${isText ? 'text-properties-panel' : ''}`} role="toolbar" aria-label={isText ? 'Text properties' : 'Object properties'}>
       {isText ? (
         <>
+          <strong className="properties-panel-heading">Text properties</strong>
           <div className="toolbar-group">
             <select
               className="font-select"
@@ -114,15 +115,15 @@ export default function ContextToolbar({
           <span className="context-separator" />
           <div className="toolbar-group">
             <ColorControl label="Text color" value={selectedObject.fill} onChange={(fill) => onUpdateSelection({ fill })} />
-            <button className={`toolbar-icon-toggle ${selectedObject.fontWeight === 'bold' ? 'is-active' : ''}`} type="button" aria-label="Bold" onClick={() => onUpdateSelection({ fontWeight: selectedObject.fontWeight === 'bold' ? 'normal' : 'bold' })}><Bold size={16} /></button>
-            <button className={`toolbar-icon-toggle ${selectedObject.fontStyle === 'italic' ? 'is-active' : ''}`} type="button" aria-label="Italic" onClick={() => onUpdateSelection({ fontStyle: selectedObject.fontStyle === 'italic' ? 'normal' : 'italic' })}><Italic size={16} /></button>
-            <button className={`toolbar-icon-toggle ${selectedObject.underline ? 'is-active' : ''}`} type="button" aria-label="Underline" onClick={() => onUpdateSelection({ underline: !selectedObject.underline })}><Underline size={16} /></button>
+            <button className={`toolbar-icon-toggle ${selectedObject.fontWeight === 'bold' ? 'is-active' : ''}`} type="button" aria-label="Bold" aria-pressed={selectedObject.fontWeight === 'bold'} onClick={() => onUpdateSelection({ fontWeight: selectedObject.fontWeight === 'bold' ? 'normal' : 'bold' })}><Bold size={16} /></button>
+            <button className={`toolbar-icon-toggle ${selectedObject.fontStyle === 'italic' ? 'is-active' : ''}`} type="button" aria-label="Italic" aria-pressed={selectedObject.fontStyle === 'italic'} onClick={() => onUpdateSelection({ fontStyle: selectedObject.fontStyle === 'italic' ? 'normal' : 'italic' })}><Italic size={16} /></button>
+            <button className={`toolbar-icon-toggle ${selectedObject.underline ? 'is-active' : ''}`} type="button" aria-label="Underline" aria-pressed={Boolean(selectedObject.underline)} onClick={() => onUpdateSelection({ underline: !selectedObject.underline })}><Underline size={16} /></button>
           </div>
           <span className="context-separator" />
           <div className="toolbar-group">
-            <button className={`toolbar-icon-toggle ${selectedObject.textAlign === 'left' ? 'is-active' : ''}`} type="button" aria-label="Align left" onClick={() => onUpdateSelection({ textAlign: 'left' })}><AlignLeft size={16} /></button>
-            <button className={`toolbar-icon-toggle ${selectedObject.textAlign === 'center' ? 'is-active' : ''}`} type="button" aria-label="Align center" onClick={() => onUpdateSelection({ textAlign: 'center' })}><AlignCenter size={16} /></button>
-            <button className={`toolbar-icon-toggle ${selectedObject.textAlign === 'right' ? 'is-active' : ''}`} type="button" aria-label="Align right" onClick={() => onUpdateSelection({ textAlign: 'right' })}><AlignRight size={16} /></button>
+            <button className={`toolbar-icon-toggle ${selectedObject.textAlign === 'left' ? 'is-active' : ''}`} type="button" aria-label="Align left" aria-pressed={selectedObject.textAlign === 'left'} onClick={() => onUpdateSelection({ textAlign: 'left' })}><AlignLeft size={16} /></button>
+            <button className={`toolbar-icon-toggle ${selectedObject.textAlign === 'center' ? 'is-active' : ''}`} type="button" aria-label="Align center" aria-pressed={selectedObject.textAlign === 'center'} onClick={() => onUpdateSelection({ textAlign: 'center' })}><AlignCenter size={16} /></button>
+            <button className={`toolbar-icon-toggle ${selectedObject.textAlign === 'right' ? 'is-active' : ''}`} type="button" aria-label="Align right" aria-pressed={selectedObject.textAlign === 'right'} onClick={() => onUpdateSelection({ textAlign: 'right' })}><AlignRight size={16} /></button>
           </div>
           <span className="context-separator" />
           <label className="opacity-control">Opacity <input aria-label="Opacity" type="range" min="10" max="100" value={opacity} onChange={(event) => setOpacityValue(event.target.value)} /> <span>{opacity}%</span></label>

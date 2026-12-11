@@ -36,7 +36,7 @@ export default function LeftSidebar({
   const imageInput = useRef(null)
   const [isDragging, setIsDragging] = useState(false)
   const [drawingEnabled, setDrawingEnabled] = useState(false)
-  const [brushColor, setBrushColor] = useState('#5d4ce6')
+  const [brushColor, setBrushColor] = useState('#4f46e5')
   const [brushWidth, setBrushWidth] = useState(4)
 
   const readImage = (file) => {
@@ -145,7 +145,7 @@ export default function LeftSidebar({
       return (
         <>
           <div className="drawer-heading"><div><h2>Draw</h2><p>Sketch directly on your page</p></div><button type="button" className="drawer-close" aria-label="Collapse panel" onClick={() => onTabChange(activeTab)}><ChevronLeft size={17} /></button></div>
-          <button className={`draw-toggle ${drawingEnabled ? 'is-on' : ''}`} type="button" onClick={() => {
+          <button className={`draw-toggle ${drawingEnabled ? 'is-on' : ''}`} type="button" aria-pressed={drawingEnabled} onClick={() => {
             const enabled = !drawingEnabled
             setDrawingEnabled(enabled)
             onDrawingChange({ enabled, color: brushColor, width: brushWidth })
@@ -156,7 +156,7 @@ export default function LeftSidebar({
           </button>
           <label className="drawer-label">Brush color</label>
           <div className="brush-color-row">
-            {['#5d4ce6', '#1d2433', '#ea526f', '#35a37b', '#f4a940'].map((color) => (
+            {['#4f46e5', '#1d2433', '#35a37b', '#f4a940'].map((color) => (
               <button key={color} type="button" aria-label={`Brush color ${color}`} className={`brush-swatch ${brushColor === color ? 'selected' : ''}`} style={{ backgroundColor: color }} onClick={() => {
                 setBrushColor(color)
                 onDrawingChange({ enabled: drawingEnabled, color, width: brushWidth })
@@ -213,6 +213,8 @@ export default function LeftSidebar({
             type="button"
             onClick={() => onTabChange(name)}
             aria-pressed={activeTab === name && drawerOpen}
+            aria-expanded={activeTab === name && drawerOpen}
+            aria-controls={activeTab === name && drawerOpen ? 'tool-panel' : undefined}
           >
             <Icon size={20} strokeWidth={1.8} />
             <span>{name}</span>
@@ -220,7 +222,7 @@ export default function LeftSidebar({
         ))}
         <div className="rail-bottom"><span className="rail-avatar">P</span></div>
       </nav>
-      {drawerOpen && <div className="side-drawer">{renderPanel()}</div>}
+      {drawerOpen && <div id="tool-panel" className="side-drawer" role="region" aria-label={`${activeTab} tools`}>{renderPanel()}</div>}
     </aside>
   )
 }

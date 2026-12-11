@@ -226,7 +226,7 @@ function isUnknownPdfFont(fontName) {
 }
 
 const CanvasWorkspace = forwardRef(function CanvasWorkspace({
-  page, canvasRevision, drawingSettings, pdfDocument, onCanvasChange, onSelectionChange, zoom,
+  page, canvasRevision, theme, selectedObject, drawingSettings, pdfDocument, onCanvasChange, onSelectionChange, zoom,
   renderScale, onRenderError,
 }, ref) {
   const fabricElement = useRef(null)
@@ -236,10 +236,12 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
   const makeExtractedEditableRef = useRef(null)
   const objectsRef = useRef(page.objects)
   const drawingSettingsRef = useRef(drawingSettings)
+  const themeRef = useRef(theme)
   const zoomRef = useRef(zoom)
   const changeRef = useRef(onCanvasChange)
   const [guides, setGuides] = useState({ vertical: [], horizontal: [] })
   const [hoveredExtractedText, setHoveredExtractedText] = useState(null)
+  const [selectedTextBounds, setSelectedTextBounds] = useState(null)
   const [rendered, setRendered] = useState(false)
   const width = Math.max(1, Math.round(page.width * renderScale))
   const height = Math.max(1, Math.round(page.height * renderScale))
@@ -247,6 +249,7 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
 
   objectsRef.current = page.objects
   drawingSettingsRef.current = drawingSettings
+  themeRef.current = theme
   zoomRef.current = zoom
   changeRef.current = onCanvasChange
 
@@ -261,6 +264,7 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
     setRendered(false)
     setGuides({ vertical: [], horizontal: [] })
     setHoveredExtractedText(null)
+    setSelectedTextBounds(null)
 
     const persistObjects = (track = true) => {
       if (!isLoading && !suppressSync && canvas) {
@@ -270,15 +274,30 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
     const syncObjects = () => persistObjects()
     const reportSelection = () => {
       const active = canvas?.getActiveObject()
+      if (active && ['IText', 'Textbox', 'Text'].includes(active.type)) {
+        const accent = themeRef.current === 'dark' ? '#6366f1' : '#4f46e5'
+        active.set({
+          borderColor: accent,
+          cornerColor: '#ffffff',
+          cornerStrokeColor: accent,
+          cornerSize: 8,
+          borderScaleFactor: 1.5,
+          cornerStyle: 'rect',
+          transparentCorners: false,
+        })
+        active.setControlsVisibility({ mt: false, mb: false, ml: false, mr: false, mtr: false })
+        setSelectedTextBounds(active.getBoundingRect())
+      } else {
+        setSelectedTextBounds(null)
+      }
       onSelectionChange(objectSnapshot(active))
     }
     const updateHoveredText = (target) => {
-      const nextId = target?.isExtractedPdfText && !target.isPdfTextEdited
-        ? target.extractedTextId
-        : null
+      const isText = ['IText', 'Textbox', 'Text'].includes(target?.type)
+      const nextId = isText ? target.extractedTextId || target : null
       if (nextId === hoveredTextId) return
       hoveredTextId = nextId
-      setHoveredExtractedText(nextId ? { ...target.origRect } : null)
+      setHoveredExtractedText(nextId ? target.getBoundingRect() : null)
     }
     const makeExtractedTextEditable = (target) => {
       if (!target?.isExtractedPdfText || target.isPdfTextEdited) return
@@ -359,7 +378,12 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
     canvas.on('object:added', syncObjects)
     canvas.on('object:modified', (event) => {
       syncObjects()
-      if (event.target) onSelectionChange(objectSnapshot(event.target))
+      if (event.target) {
+        onSelectionChange(objectSnapshot(event.target))
+        if (['IText', 'Textbox', 'Text'].includes(event.target.type)) {
+          setSelectedTextBounds(event.target.getBoundingRect())
+        }
+      }
     })
     canvas.on('object:removed', syncObjects)
     canvas.on('text:changed', syncObjects)
@@ -790,8 +814,37 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
     canvas.renderAll()
   }, [drawingSettings, renderScale])
 
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const active = canvas?.getActiveObject()
+    if (!canvas || !active || !['IText', 'Textbox', 'Text'].includes(active.type)) return
+    const accent = theme === 'dark' ? '#6366f1' : '#4f46e5'
+    active.set({ borderColor: accent, cornerStrokeColor: accent })
+    canvas.requestRenderAll()
+  }, [theme])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const active = canvas?.getActiveObject()
+    if (active && ['IText', 'Textbox', 'Text'].includes(active.type)) {
+      setSelectedTextBounds(active.getBoundingRect())
+    } else {
+      setSelectedTextBounds(null)
+    }
+  }, [selectedObject])
+
   const pageWidth = width * cssScale
   const pageHeight = height * cssScale
+  const textSelectionBounds = selectedTextBounds || (
+    selectedObject && ['IText', 'Textbox', 'Text'].includes(selectedObject.type)
+      ? {
+        left: selectedObject.left || 0,
+        top: selectedObject.top || 0,
+        width: (selectedObject.width || 0) * (selectedObject.scaleX || 1),
+        height: (selectedObject.height || 0) * (selectedObject.scaleY || 1),
+      }
+      : null
+  )
 
   return (
     <div className="canvas-viewport">
@@ -806,8 +859,21 @@ const CanvasWorkspace = forwardRef(function CanvasWorkspace({
               transform: `scale(${cssScale})`,
             }}
           >
-            <canvas ref={backgroundElement} className="pdf-background-canvas" />
-            <canvas ref={fabricElement} className="fabric-overlay-canvas" />
+            <canvas ref={backgroundElement} className="pdf-background-canvas" aria-label="PDF page background" />
+            {textSelectionBounds && (
+              <span
+                className="selected-text-highlight"
+                style={{
+                  left: textSelectionBounds.left,
+                  top: textSelectionBounds.top,
+                  width: textSelectionBounds.width,
+                  height: textSelectionBounds.height,
+                }}
+              />
+            )}
+            <div className="fabric-canvas-layer">
+              <canvas ref={fabricElement} className="fabric-overlay-canvas" />
+            </div>
             {guides.vertical.map((position) => (
               <span key={`v-${position}`} className="alignment-guide alignment-guide-vertical" style={{ left: position }} />
             ))}

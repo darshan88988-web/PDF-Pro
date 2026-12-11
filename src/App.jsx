@@ -25,8 +25,9 @@ function App() {
   const [pdfBytes, setPdfBytes] = useState(null)
   const [selectedObject, setSelectedObject] = useState(null)
   const [activeTab, setActiveTab] = useState('Templates')
-  const [drawerOpen, setDrawerOpen] = useState(true)
-  const [drawingSettings, setDrawingSettings] = useState({ enabled: false, color: '#5d4ce6', width: 4 })
+  const [drawerOpen, setDrawerOpen] = useState(() => !window.matchMedia('(max-width: 960px)').matches)
+  const [theme, setTheme] = useState('light')
+  const [drawingSettings, setDrawingSettings] = useState({ enabled: false, color: '#4f46e5', width: 4 })
   const [zoom, setZoom] = useState(100)
   const [isExporting, setIsExporting] = useState(false)
   const [toast, setToast] = useState('')
@@ -225,10 +226,17 @@ function App() {
   }
 
   return (
-    <main className="app-shell">
+    <div className="app-shell" data-theme={theme}>
       <TopBar
         documentName={documentName}
         onNameChange={setDocumentName}
+        activeTool={activeTab}
+        theme={theme}
+        onThemeToggle={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
+        onSave={() => {
+          workspaceRef.current?.saveCurrentPage()
+          notify('Changes saved in this document.')
+        }}
         pageNumber={activePage + 1}
         pageCount={pages.length}
         onUpload={() => fileInputRef.current?.click()}
@@ -292,11 +300,21 @@ function App() {
           onDrawingChange={updateDrawingSettings}
           onNotify={notify}
         />
-        <section className="workspace-area">
+        {drawerOpen && (
+          <button
+            type="button"
+            className="sidebar-scrim"
+            aria-label="Close tools panel"
+            onClick={() => setDrawerOpen(false)}
+          />
+        )}
+        <main className="workspace-area">
           <CanvasWorkspace
             ref={workspaceRef}
             page={pages[activePage]}
             canvasRevision={canvasRevision}
+            theme={theme}
+            selectedObject={selectedObject}
             drawingSettings={drawingSettings}
             pdfDocument={pdfDocument}
             onCanvasChange={onCanvasChange}
@@ -310,9 +328,12 @@ function App() {
             onZoomChange={setZoom}
             pageNumber={activePage + 1}
             pageCount={pages.length}
+            pages={pages}
+            activePage={activePage}
+            onSelectPage={changePage}
             onFit={() => setZoom(workspaceRef.current?.fitToScreen() ?? 100)}
           />
-        </section>
+        </main>
       </div>
       <input
         ref={fileInputRef}
@@ -325,7 +346,7 @@ function App() {
         }}
       />
       {toast && <div className="toast-message" role="status">{toast}</div>}
-    </main>
+    </div>
   )
 }
 
